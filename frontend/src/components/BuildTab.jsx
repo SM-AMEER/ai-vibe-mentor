@@ -1,37 +1,75 @@
 import { useEffect, useState } from "react";
 import { Build } from "../api/client.js";
 
+function getErrorMessage(err, fallback) {
+  const data = err?.response?.data;
+
+  // Backend returned an object like:
+  // { error: { code: "...", message: "..." } }
+  if (data?.error) {
+    if (typeof data.error === "string") {
+      return data.error;
+    }
+
+    if (typeof data.error === "object") {
+      return (
+        data.error.message ||
+        data.error.code ||
+        JSON.stringify(data.error)
+      );
+    }
+  }
+
+  if (typeof data?.message === "string") {
+    return data.message;
+  }
+
+  if (typeof err?.message === "string") {
+    return err.message;
+  }
+
+  return fallback;
+}
+
 export default function BuildTab({ project }) {
   const [stepId, setStepId] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [error, setError] = useState("");
+  const [answer, setAnswer] = useState(null);
+  const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [completing, setCompleting] = useState(false);
 
+  const steps = Array.isArray(project?.steps) ? project.steps : [];
+
   useEffect(() => {
-    if (project?.steps?.length > 0) {
-      const firstStep = project.steps[0];
-      setStepId(firstStep._id || firstStep.id || "");
+    const firstStep = project?.steps?.[0];
+
+    if (firstStep) {
+      setStepId(firstStep._id || firstStep.id || "0");
     } else {
       setStepId("");
     }
 
-    setAnswer("");
-    setError("");
+    setAnswer(null);
+    setError(null);
   }, [project]);
 
   async function handleGenerate(e) {
     e.preventDefault();
 
-    console.log("[BuildTab] Generate clicked");
-
     if (!project?._id) {
-      setError("Create a project first.");
+      setError("Create a project in Project Planner first.");
       return;
     }
 
-    const cleanPrompt = prompt.trim();
+    const selectedStep = steps.find(
+      (step) => (step._id || step.id) === stepId
+    );
+
+    const cleanPrompt =
+      prompt.trim() ||
+      selectedStep?.title ||
+      "";
 
     if (!cleanPrompt) {
       setError("Please enter what you want the AI to build.");
@@ -39,33 +77,31 @@ export default function BuildTab({ project }) {
     }
 
     setLoading(true);
-    setError("");
-    setAnswer("");
-
-    console.log("[BuildTab] Sending request:", {
-      projectId: project._id,
-      prompt: cleanPrompt,
-      stepId,
-    });
+    setError(null);
+    setAnswer(null);
 
     try {
-      const result = await Build.generate(
+      const res = await Build.generate(
         project._id,
         cleanPrompt,
         stepId || undefined
       );
 
-      console.log("[BuildTab] Response:", result);
+      setAnswer(
+        typeof res.answer === "string"
+          ? res.answer
+          : JSON.stringify(res.answer, null, 2)
+      );
 
-      setAnswer(result?.answer || "AI returned no answer.");
       setPrompt("");
     } catch (err) {
-      console.error("[BuildTab] Generate failed:", err);
+      console.error("Build generation failed:", err);
 
       setError(
-        err.response?.data?.error ||
-        err.message ||
-        "Failed to generate."
+        getErrorMessage(
+          err,
+          "Failed to generate implementation help."
+        )
       );
     } finally {
       setLoading(false);
@@ -76,17 +112,18 @@ export default function BuildTab({ project }) {
     if (!project?._id || !stepId) return;
 
     setCompleting(true);
-    setError("");
+    setError(null);
 
     try {
       await Build.completeStep(project._id, stepId);
     } catch (err) {
-      console.error("[BuildTab] Complete failed:", err);
+      console.error("Complete step failed:", err);
 
       setError(
-        err.response?.data?.error ||
-        err.message ||
-        "Failed to complete step."
+        getErrorMessage(
+          err,
+          "Failed to complete the step."
+        )
       );
     } finally {
       setCompleting(false);
@@ -94,15 +131,8 @@ export default function BuildTab({ project }) {
   }
 
   if (!project) {
-    return (
-      <div>
-        <h2>💻 Build Mode</h2>
-        <p>Create a project in Project Planner first.</p>
-      </div>
-    );
+    return <p>Create a project in Project Planner first.</p>;
   }
-
-  const steps = Array.isArray(project.steps) ? project.steps : [];
 
   return (
     <div>
@@ -119,14 +149,16 @@ export default function BuildTab({ project }) {
         onChange={(e) => setStepId(e.target.value)}
         style={{
           width: "100%",
-          padding: "8px",
+          padding: 8,
         }}
       >
-        <option value="">General / no step</option>
+        <option value="">
+          (general / no step)
+        </option>
 
-        {steps.map((step, index) => {
-          const id = step._id || step.id || `step-${index}`;
-          const title = step.title || `Step ${index + 1}`;
+        {steps.map((s, index) => {
+          const id = s._id || s.id || String(index);
+          const title = s.title || `Step ${index + 1}`;
 
           return (
             <option key={id} value={id}>
@@ -141,14 +173,11 @@ export default function BuildTab({ project }) {
 
       <form onSubmit={handleGenerate}>
         <textarea
-          rows={5}
-          placeholder="Example: Create the HTML structure for the attendance checker."
+          rows={4}
+          placeholder="e.g. Create the HTML structure for the attendance checker"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />
-
-        <br />
-        <br />
 
         <button
           className="primary"
@@ -163,8 +192,9 @@ export default function BuildTab({ project }) {
         <div
           className="card"
           style={{
-            marginTop: "15px",
             color: "#e6685a",
+            marginTop: 12,
+            whiteSpace: "pre-wrap",
           }}
         >
           {error}
@@ -172,12 +202,15 @@ export default function BuildTab({ project }) {
       )}
 
       {answer && (
-        <div className="card" style={{ marginTop: "15px" }}>
+        <div
+          className="card"
+          style={{ marginTop: 12 }}
+        >
           <pre
             style={{
               whiteSpace: "pre-wrap",
-              margin: 0,
               fontFamily: "inherit",
+              margin: 0,
             }}
           >
             {answer}
@@ -187,11 +220,10 @@ export default function BuildTab({ project }) {
 
       {stepId && (
         <button
-          type="button"
           className="primary"
           style={{
             background: "#2c7a4b",
-            marginTop: "15px",
+            marginTop: 12,
           }}
           onClick={handleComplete}
           disabled={completing}
